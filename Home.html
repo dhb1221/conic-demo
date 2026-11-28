@@ -1645,7 +1645,6 @@
 
       let pokeCount = 0;
       let soundOn = true;
-      let musicPausedByUser = false;
       let audioCtx = null;
 
       const AudioCtor = window.AudioContext || window.webkitAudioContext;
@@ -1816,7 +1815,6 @@
       async function playMusic() {
         try {
           await bgm.play();
-          musicPausedByUser = false;
         } catch (error) {
           setPlayingUI(false);
         }
@@ -1826,7 +1824,6 @@
         if (bgm.paused) {
           playMusic();
         } else {
-          musicPausedByUser = true;
           bgm.pause();
         }
       }
@@ -1874,39 +1871,7 @@
       syncMusicUI();
       setPlayingUI(false);
 
-      // 浏览器一般禁止自动播放：先试一次，失败就在用户第一次操作页面时开始
-      function tryStartMusic() {
-        if (musicPausedByUser || !bgm.paused) return;
-        playMusic();
-      }
-
-      window.addEventListener(
-        "load",
-        () => {
-          tryStartMusic();
-        },
-        { once: true }
-      );
-
-      let musicUnlockBound = true;
-
-      document.addEventListener(
-        "pointerdown",
-        (event) => {
-          if (!musicUnlockBound) return;
-          if (
-            event.target.closest(
-              "#musicToggle, #floatPlayer, #musicBar, #soundToggle"
-            )
-          ) {
-            return;
-          }
-
-          musicUnlockBound = false;
-          tryStartMusic();
-        },
-        { passive: true }
-      );
+      // 进入页面不自动播放：只有点播放按钮（或戳鲸鱼女仆）才放歌
     })();
   </script>
 </body>
