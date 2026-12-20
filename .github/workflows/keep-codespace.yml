@@ -1,0 +1,79 @@
+name: keep-codespace-alive
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"   # every Monday 04:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: keep-codespace
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secret
+        env:
+          TOKEN: ${{ secrets.CODESPACE_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Missing repository secret CODESPACE_TOKEN"
+            exit 1
+          fi
+
+      - name: Refresh codespace retention
+        env:
+          TOKEN: ${{ secrets.CODESPACE_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          api="https://api.github.com"
+          hdr=(-H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+
+          name=$(curl -fsS "${hdr[@]}" "$api/user/codespaces?per_page=100" \
+            | jq -r --arg repo "$REPO" '.codespaces[] | select(.repository.full_name == $repo) | .name' | head -1)
+          if [ -z "$name" ] || [ "$name" = "null" ]; then
+            echo "::error::No codespace found for $REPO"
+            exit 1
+          fi
+          echo "Codespace: $name"
+
+          stop_cs() {
+            curl -fsS -X POST "${hdr[@]}" "$api/user/codespaces/$name/stop" >/dev/null || true
+          }
+          trap stop_cs EXIT
+
+          curl -fsS -X POST "${hdr[@]}" "$api/user/codespaces/$name/start" >/dev/null
+          for i in $(seq 1 20); do
+            state=$(curl -fsS "${hdr[@]}" "$api/user/codespaces/$name" | jq -r '.state')
+            echo "state: $state"
+            if [ "$state" = "Available" ]; then break; fi
+            sleep 15
+          done
+          curl -fsS -X POST "${hdr[@]}" "$api/user/codespaces/$name/stop" >/dev/null
+          trap - EXIT
+          echo "started and stopped $name"
+
+      - name: Keep repository active
+        run: |
+          last=$(git log -1 --format=%ct)
+          now=$(date +%s)
+          days=$(( (now - last) / 86400 ))
+          echo "days since last commit: $days"
+          if [ "$days" -ge 40 ]; then
+            mkdir -p .github
+            date -u > .github/keepalive.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .github/keepalive.txt
+            git commit -m "chore: keep scheduled workflow active"
+            git push
+          else
+            echo "skip activity commit"
+          fi
